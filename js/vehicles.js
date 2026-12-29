@@ -749,7 +749,7 @@ export class Hoist {
   drop(force) {
     if (this.cart) { this.dropCart(force); return; }
     const it = this.item;
-    if (!it) return;
+    if (!it || !G.items.has(it)) { this.item = null; return; }
     const p = it.body.translation();
     const cart = this.cartUnder(p);
     if (!force && (cart || this.overBed(v3(p.x, p.y, p.z)))) {

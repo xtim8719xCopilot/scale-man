@@ -577,8 +577,16 @@ export class UI {
           const state = G.sfx.ctx?.state ?? 'not supported';
           this.toast(G.sfx.muted ? 'Sound is switched off, genius.' : `Honk? If not, check the volume, silent switch and tab mute. (audio: ${state})`);
         });
+        const sure = (title, text, yes, fn) => () => {
+          this.close();
+          this.choice(title, text, [[yes, fn], ['Never mind', () => {}]]);
+        };
+        if (G.game.training) this.button(body, '🎓 Skip the training job', () => { this.close(); G.game.skipTraining(); });
+        this.button(body, '🔁 Restart today from 8:00', sure('Restart today?', 'Everything done since clock-in is undone, including the money.', 'Restart the day', () => G.game.restartDay()));
+        this.button(body, '🆕 New career, with training', sure('Start over?', 'Day 1, $0, training job and all. Your current career is gone for good.', 'Start over', () => G.game.newCareer()));
         this.button(body, '🚐 Tow both vehicles back to the shop ($50)', () => { this.close(); G.game.tow(); });
         this.button(body, '🧍 I am stuck: walk me back to the shop', () => { this.close(); G.player.exit(); G.player.teleport(0, -8, 0); });
+        body.appendChild(el('p', 'kit', 'The game saves itself every few seconds. Close it whenever you like.'));
         body.appendChild(el('h3', '', 'Controls'));
         const lines = G.input.touch
           ? ['Left thumb: move / drive', 'Right side: drag to look', 'Buttons: grab, throw, jump, tools, orders', 'GET OUT while rolling = bail out. Park brake on hills. Latch Big Tammy\'s load locks.']

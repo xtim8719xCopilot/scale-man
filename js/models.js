@@ -120,7 +120,7 @@ export function testWeight(wt, text) {
   return item(g, s, s * (big ? 0.9 : 1.05), s, big ? 60 : mid ? 12 : wt >= 1 ? 3 : 0.6, wt, `${text} test weight`, 'weight');
 }
 
-export function junk(kind) {
+function junkDef(kind) {
   const g = new THREE.Group();
   switch (kind) {
     case 'sandwich':
@@ -184,7 +184,7 @@ export function junk(kind) {
   }
 }
 
-export function hayBale() {
+function hayBaleDef() {
   const g = new THREE.Group();
   box(g, 0.8, 0.45, 0.5, 0xe9c46a, 0, 0, 0, true, 0.25);
   for (const x of [-0.2, 0.2]) box(g, 0.05, 0.47, 0.52, 0x9a6b1f, x, 0, 0, false);
@@ -208,7 +208,7 @@ export function scaleBox(name) {
   return item(g, 0.31, 0.15, 0.28, 7, 22, `boxed ${name}`, 'newscale');
 }
 
-export function oldScale() {
+function oldScaleDef() {
   const g = new THREE.Group();
   box(g, 0.56, 0.16, 0.48, 0x8d8475);
   box(g, 0.5, 0.04, 0.42, 0x8d6e63, 0, 0.1, 0);
@@ -217,14 +217,14 @@ export function oldScale() {
   return item(g, 0.28, 0.14, 0.3, 7, 19, 'deceased old scale', 'oldscale');
 }
 
-export function plug() {
+function plugDef() {
   const g = new THREE.Group();
   box(g, 0.14, 0.12, 0.18, 0x111827);
   for (const x of [-0.035, 0.035]) box(g, 0.02, 0.02, 0.08, 0xd4a017, x, 0, 0.12, false);
   return item(g, 0.08, 0.07, 0.11, 0.4, 0.1, 'power plug', 'plug');
 }
 
-export function cat() {
+function catDef() {
   const g = new THREE.Group();
   const b = ball(g, 0.24, 0xf59e0b, 0, -0.03, -0.04);
   b.scale.set(1.15, 0.95, 1.35);
@@ -258,7 +258,7 @@ export function hook() {
 }
 
 // A replacement part (or the sad remains of the old one).
-export function part(id, broken = false) {
+function partDef(id, broken = false) {
   if (id === 'box_floor') return { ...scaleBox('FLOOR SCALE'), partId: id };
   if (id === 'washer') return { ...item(pressureWasher(), 0.25, 0.25, 0.3, 10, 40, 'pressure washer', 'part'), partId: id };
   if (id.startsWith('lc_')) {
@@ -436,7 +436,7 @@ export { outline };
 const WEIGHTS = { w0: [100 / 453.59, '100g'], w5: [5, '5 lb'], w25: [25, '25 lb'], w50: [50, '50 lb'], w500: [500, '500'], w1000: [1000, '1000'], w5000: [5000, '5,000'] };
 export const WEIGHT_NAMES = { w0: '100 g weight', w5: '5 lb weight', w25: '25 lb weight', w50: '50 lb weight', w500: '500 lb weight', w1000: '1000 lb weight', w5000: '5,000 lb test block' };
 
-export function gear(key) {
+function gearDef(key) {
   if (WEIGHTS[key]) {
     const d = testWeight(...WEIGHTS[key]);
     d.key = key;
@@ -690,3 +690,14 @@ export function toolbag() {
   }
   return g;
 }
+
+// every loose thing remembers how it was made, so a saved day can make it again
+const tagged = (make, kind) => (...args) => Object.assign(make(...args), { recipe: [kind, ...args] });
+export const junk = tagged(junkDef, 'junk');
+export const hayBale = tagged(hayBaleDef, 'hayBale');
+export const oldScale = tagged(oldScaleDef, 'oldScale');
+export const plug = tagged(plugDef, 'plug');
+export const cat = tagged(catDef, 'cat');
+export const part = tagged(partDef, 'part');
+export const gear = tagged(gearDef, 'gear');
+export const remake = ([kind, ...args]) => ({ junk, hayBale, oldScale, plug, cat, part, gear })[kind](...args);

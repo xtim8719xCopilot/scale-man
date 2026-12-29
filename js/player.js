@@ -202,6 +202,15 @@ export class Player {
     this.control = null;
     this.collider.setEnabled(true);
     this.viewmodel.visible = true;
+    const { spot, yaw } = this.besides(c);
+    this.teleport(spot.x, spot.z, yaw);
+    this.pitch = -0.1;
+    G.ui.setMode('foot');
+    G.sfx.thunk(0.4);
+  }
+
+  // where you end up standing when you climb out of (or put away) something
+  besides(c) {
     let spot, yaw = this.yaw;
     if (c instanceof Vehicle) {
       spot = c.point(c.spec.door[0] + 0.45, 0, c.spec.door[2]);
@@ -214,10 +223,7 @@ export class Player {
     } else {
       spot = v3(c.pos.x + Math.cos(c.yaw) * 1.6, 0, c.pos.z - Math.sin(c.yaw) * 1.6);
     }
-    this.teleport(spot.x, spot.z, yaw);
-    this.pitch = -0.1;
-    G.ui.setMode('foot');
-    G.sfx.thunk(0.4);
+    return { spot, yaw };
   }
 
   // out of a moving vehicle, the hard way

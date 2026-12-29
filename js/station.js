@@ -1,6 +1,6 @@
 // A truck or floor scale at a customer site, plus the service order being worked on it.
 import * as THREE from 'three';
-import { G, spawnItem, removeItem, addStaticBox, addInteractable, v3, rand, pick, clamp, puff } from './core.js';
+import { G, spawnItem, removeItem, itemState, itemFrom, addStaticBox, addInteractable, v3, rand, pick, clamp, puff } from './core.js';
 import { box, ball, cyl, group, painted, sign, mat } from './gfx.js';
 import * as M from './models.js';
 import { Customer, Cow } from './npcs.js';
@@ -44,6 +44,10 @@ const KINDS = {
 };
 
 const TRUCK_CAPACITY = 200000;
+
+// everything about a job in progress that is not rebuilt from the order itself
+const SAVED = ['talked', 'stepI', 'steps', 'story', 'sprung', 'span', 'gain', 'zeroOff', 'zeroOk', 'secOk', 'asFoundSec', 'asFound', 'asLeft',
+  'hadLoad', 'fudged', 'caughtCheating', 'stubborn', 'stickered', 'done', 'bonks', 'misses', 'elapsed', 'couriers', 'installed', 'plugged', 'tilt', 'mv', 'flatter', 'crated'];
 
 // A truck scale is a row of deck sections. There is a pair of load cells at both ends and at every joint.
 function truckSpec({ sections, len }) {
@@ -124,6 +128,8 @@ export class Station {
     this.talked = false;
     this.courier = null; // Dwayne, inbound
     this.couriers = 0;
+    this.crated = false;
+    if (job.training) this.stubborn = 0;
 
     this.build();
     const who = CUSTOMERS[job.site];
@@ -542,7 +548,7 @@ export class Station {
       G.ui.radio('Dwayne', 'Washer is in your truck. You are welcome. I did not ask where the hose goes.', 190);
       return;
     }
-    const wrong = this.couriers === 1 && Math.random() < 0.35;
+    const wrong = !this.job.training && this.couriers === 1 && Math.random() < 0.35;
     const give = wrong ? pick(['remote', 'printer', 'power', 'indicator', 'cable', 'jbox'].filter((x) => x !== id)) : id;
     this.spawn(M.part(give), 4.4, 1.6, this.kind === 'truck' ? 4.2 : 2.2);
     puff(this.world(4.4, 0.4, this.kind === 'truck' ? 4.2 : 2.2), 0xd6b37a, 12, 1.4, 0.8);
@@ -636,7 +642,11 @@ export class Station {
   testPos(id) {
     const s = this.spec;
     if (id === 'debris') return this.world(...s.under);
-    if (id === 'buildup') return this.world(...s.comps[this.kind === 'truck' ? 'lc_truck' : 'lc_floor'][1]);
+    if (id === 'buildup') {
+      // beside the first buried cell, not on top of it (the meter has its own spot)
+      const [x, y, z] = s.comps[this.kind === 'truck' ? 'lc_truck' : 'lc_floor'][this.muck[0]?.cell ?? 1];
+      return this.world(x, y, z + (z > 0 ? -0.9 : 0.9) * (this.kind === 'truck' ? 1 : 0.4));
+    }
     if (id === 'binding') return this.world(...(this.rodPos ?? [-(s.hx + 0.2), 0.3, s.hz - 1.4]));
     if (id === 'load_cell') return this.world(...(this.kind === 'truck' ? s.comps.lc_truck[2 * Math.floor(s.sections / 2) + 1] : s.comps.lc_floor[3]));
     const p = s.comps[id];
@@ -1262,7 +1272,7 @@ export class Station {
 
   // ---------- per frame ----------
   update(dt) {
-    if (!this.done) this.elapsed += dt;
+    if (!this.done && !this.job.training) this.elapsed += dt;
     this.customer.update(dt);
     this.inspector?.update(dt);
     this.cow?.update(dt);
@@ -1390,12 +1400,7 @@ export class Station {
           const l = localOf(it);
           if (Math.abs(l.x) < s.hx + 0.35 && Math.abs(l.z) < s.hz + 0.25 && l.y < 1) {
             removeItem(it);
-            this.boxMesh = M.gear(this.job.install).mesh;
-            this.boxMesh.position.copy(this.world(0, 0.2, 0));
-            this.boxMesh.rotation.y = this.site.yaw;
-            this.boxMesh.scale.setScalar(1.8);
-            G.scene.add(this.boxMesh);
-            this.extras.push(this.boxMesh);
+            this.showBox();
             G.sfx.thunk();
             this.advance();
             break;
@@ -1420,9 +1425,7 @@ export class Station {
           const l = localOf(this.cat);
           if (Math.hypot(l.x - this.crate.position.x, l.z - this.crate.position.z) < 0.75 && l.y < 1) {
             removeItem(this.cat);
-            const m = M.cat().mesh;
-            m.position.set(this.crate.position.x, 0.38, this.crate.position.z);
-            this.group.add(m);
+            this.crateCat();
             G.sfx.meow();
             G.ui.toast('The Chairman has been detained. He is drafting a complaint.');
             this.advance();
@@ -1441,6 +1444,96 @@ export class Station {
         }
         break;
       }
+    }
+  }
+
+  showBox() {
+    this.boxMesh = M.gear(this.job.install).mesh;
+    this.boxMesh.position.copy(this.world(0, 0.2, 0));
+    this.boxMesh.rotation.y = this.site.yaw;
+    this.boxMesh.scale.setScalar(1.8);
+    G.scene.add(this.boxMesh);
+    this.extras.push(this.boxMesh);
+  }
+
+  crateCat() {
+    this.crated = true;
+    const m = M.cat().mesh;
+    m.position.set(this.crate.position.x, 0.38, this.crate.position.z);
+    this.group.add(m);
+  }
+
+  // ---------- saving a job in progress ----------
+  saveState() {
+    const state = {};
+    for (const k of SAVED) state[k] = this[k];
+    const role = (it) => (this.junkItems.includes(it) ? 'junk' : it === this.cat ? 'cat' : it === this.plugItem ? 'plug' : it === this.oldItem ? 'old' : null);
+    return {
+      ...state,
+      parts: this.parts.map(({ cover, badMesh, pos, ...p }) => ({ ...p, look: [cover.visible, badMesh.visible] })),
+      notes: [...this.notes],
+      courier: this.courier && { id: this.courier.id, left: this.courier.t - G.time },
+      muck: this.muck.map((m) => m.hp),
+      grime: this.grime?.map((g) => [g.mesh.position.x, g.mesh.position.z, g.hp]),
+      debris: this.debris?.map((d) => d.out),
+      rodDone: !!this.binding?.done,
+      sticker: this.sticker.mesh.visible,
+      cowAt: this.cow && [this.cow.pos.x, this.cow.pos.y, this.cow.pos.z],
+      items: this.loose.filter((it) => G.items.has(it)).map((it) => ({ ...itemState(it), role: role(it) })).filter((x) => x.r),
+    };
+  }
+
+  restoreState(state) {
+    if (state.installed && !this.installed) this.showAll();
+    for (const k of SAVED) this[k] = state[k];
+    state.parts.forEach(({ look, ...p }, i) => {
+      let mine = this.parts[i];
+      if (!mine) {
+        mine = this.addPart(p);
+        this.mountFault(mine);
+      }
+      Object.assign(mine, p);
+      [mine.cover.visible, mine.badMesh.visible] = look;
+    });
+    this.notes = new Map(state.notes);
+    this.courier = state.courier ? { id: state.courier.id, t: G.time + state.courier.left } : null;
+    const shrink = (o, hp, flat) => {
+      o.hp = hp;
+      const k = Math.max(0.2, hp);
+      o.mesh.scale.set(k, flat * k, k);
+      o.mesh.visible = hp > 0;
+    };
+    this.muck.forEach((m, i) => shrink(m, state.muck[i] ?? 0, 1));
+    this.grime?.forEach((g, i) => {
+      const [x, z, hp] = state.grime[i];
+      g.mesh.position.x = x;
+      g.mesh.position.z = z;
+      shrink(g, hp, 0.14);
+    });
+    this.debris?.forEach((d, i) => {
+      d.out = state.debris[i];
+      d.mesh.visible = !d.out;
+    });
+    if (this.binding && state.rodDone) {
+      this.binding.done = true;
+      this.rodNut.material = mat(0x22c55e);
+    }
+    this.sticker.mesh.visible = state.sticker;
+    if (this.cow && state.cowAt) this.cow.pos.set(...state.cowAt);
+    if (state.crated) this.crateCat();
+    if (this.step === 'unbox') this.showBox();
+    // put the loose things back where they were left
+    for (const it of this.loose) removeItem(it);
+    this.loose = [];
+    this.junkItems = [];
+    this.cat = this.plugItem = this.oldItem = null;
+    for (const saved of state.items) {
+      const it = itemFrom(saved, M.remake(saved.r), { station: this });
+      this.loose.push(it);
+      if (saved.role === 'junk') this.junkItems.push(it);
+      else if (saved.role === 'cat') this.cat = it;
+      else if (saved.role === 'plug') this.plugItem = it;
+      else if (saved.role === 'old') this.oldItem = it;
     }
   }
 

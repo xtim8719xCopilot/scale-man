@@ -12,6 +12,8 @@ import { Vehicle, Forklift, WeightCart, isWeightKey, gearName } from './vehicles
 import { Station } from './station.js';
 import { Raccoon } from './npcs.js';
 import { CUSTOMERS, DARLENE, TRUCK_SITES, makeOrder, issuesFor } from './jobs.js';
+import { snapshot, restore } from './save.js';
+import { TRAINING_SITE, TRAINING_INTRO, TRAINING_DONE, trainingOrder, coach } from './tutorial.js';
 
 const SAVE = 'scaleman.save.v1';
 const DAY_START = 8 * 60, DAY_END = 17 * 60;
@@ -42,6 +44,10 @@ class Game {
     this.day = save.day;
     this.money = save.money;
     this.recent = save.recent ?? [];
+    this.trained = save.trained ?? save.day > 1;
+    this.pending = save.today ?? null; // a day left half finished
+    this.live = false; // is there a day worth saving right now
+    this.saveT = 3;
     this.marker = new THREE.Group();
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.6, 4), new THREE.MeshBasicMaterial({ color: 0xfacc15, fog: false }));
     cone.rotation.x = Math.PI;
@@ -59,7 +65,59 @@ class Game {
   }
 
   store() {
-    try { localStorage.setItem(SAVE, JSON.stringify({ day: this.day, money: this.money, recent: this.recent })); } catch { /* not fatal */ }
+    try {
+      // until a saved day has been picked back up, leave it exactly as it was
+      const today = this.pending ?? (this.live ? snapshot(this) : null);
+      localStorage.setItem(SAVE, JSON.stringify({ day: this.day, money: this.money, recent: this.recent, trained: this.trained, today }));
+    } catch { /* not fatal */ }
+  }
+
+  // pick up where the last visit left off; if the paperwork no longer makes sense, start the day over
+  resume() {
+    const saved = this.pending;
+    this.pending = null;
+    if (!saved) return false;
+    try {
+      this.startDay(true);
+      restore(this, saved);
+      this.live = true;
+      G.ui.clearRadio();
+      return true;
+    } catch (err) {
+      console.warn('could not restore the day', err);
+      this.startDay();
+      return false;
+    }
+  }
+
+  // wipe today and clock in again at eight
+  restartDay() {
+    this.money = this.dayStartMoney ?? this.money;
+    this.pending = null;
+    this.live = false;
+    this.startDay();
+  }
+
+  newCareer() {
+    Object.assign(this, { day: 1, money: 0, trained: false, recent: [], pending: null, live: false });
+    this.startDay();
+    this.store();
+  }
+
+  get training() { return this.jobs.find((j) => j.station.job.training && !j.done); }
+
+  skipTraining() {
+    const job = this.training;
+    if (!job) return;
+    if (G.player.control) G.player.exit();
+    G.player.release();
+    job.station.dispose();
+    this.jobs = this.jobs.filter((j) => j !== job);
+    this.selected = null;
+    this.trained = true;
+    this.dealDay();
+    this.store();
+    G.ui.toast('Training skipped. Darlene has noted your confidence.');
   }
 
   addShop() {
@@ -122,7 +180,13 @@ class Game {
   }
 
   // ---------- the day ----------
-  startDay() {
+  // `empty` leaves the board and the radio alone, ready for a saved day to be poured in
+  startDay(empty) {
+    this.live = false;
+    // let go of everything first: a hoist or a hand still holding something we delete locks up the physics
+    const P = G.player;
+    if (P.control) P.exit();
+    P.release();
     for (const j of this.jobs) j.station.dispose();
     this.jobs = [];
     this.selected = null;
@@ -130,9 +194,6 @@ class Game {
     this.raccoon = null;
     for (const it of [...G.items]) removeItem(it);
     G.ui.clearRadio();
-    const P = G.player;
-    if (P.control) P.exit();
-    P.release();
     if (P.hook) P.hook = null;
     P.tool = 'tweeker';
     P.setTool('hands');
@@ -170,8 +231,24 @@ class Game {
     this.raccoonT = rand(60, 100);
     this.leftWarned = new Set();
 
-    // every truck scale, plus one little floor job to keep you humble. What is wrong with each is anybody's guess.
-    const trucks = [...TRUCK_SITES].sort(() => Math.random() - 0.5);
+    this.plan = [];
+    this.truckT = 6;
+    this.dayStartMoney = this.money;
+    G.ui.setMode('foot');
+    if (empty) return;
+    if (!this.trained) {
+      this.addOrder(trainingOrder());
+      this.selected = this.jobs[0];
+    } else this.dealDay();
+    G.ui.radio('Darlene', this.day === 1 ? DARLENE.dayStart[0] : pick(DARLENE.dayStart));
+    if (this.training) G.ui.radio('Darlene', TRAINING_INTRO);
+    else if (this.day === 1) G.ui.radio('Darlene', DARLENE.firstDay);
+    this.live = true;
+  }
+
+  // every truck scale, plus one little floor job to keep you humble. What is wrong with each is anybody's guess.
+  dealDay(skip) {
+    const trucks = TRUCK_SITES.filter((s) => s !== skip).sort(() => Math.random() - 0.5);
     const small = pick(Object.keys(CUSTOMERS).filter((s) => !isTruck(s)));
     const sites = [trucks[0], trucks[1], small, ...trucks.slice(2)];
     const used = new Set();
@@ -184,14 +261,9 @@ class Game {
       this.recent = [...this.recent, issue].slice(-7);
       return [site, issue];
     });
-    this.store();
     this.plan = orders.slice(3).map((order, i) => ({ order, at: [10 * 60 + 15, 12 * 60 + 30, 14 * 60 + 15][i] }));
     for (const order of orders.slice(0, 3)) this.addJob(order);
-    this.selected = this.jobs[0];
-    this.truckT = 6;
-    G.ui.radio('Darlene', this.day === 1 ? DARLENE.dayStart[0] : pick(DARLENE.dayStart));
-    if (this.day === 1) G.ui.radio('Darlene', DARLENE.firstDay);
-    G.ui.setMode('foot');
+    this.selected = this.jobs.find((j) => !j.done);
   }
 
   // jobs that count against you if you punch out (bonus truck tickets do not)
@@ -227,7 +299,11 @@ class Game {
   }
 
   addJob([site, issue, fault, heard], urgent, bonus) {
-    const def = makeOrder(site, issue, fault, heard);
+    this.addOrder(makeOrder(site, issue, fault, heard), urgent, bonus);
+  }
+
+  addOrder(def, urgent, bonus) {
+    const site = def.site;
     const station = new Station(def, this.world.sites[site], this);
     const job = { id: site, station, done: false, urgent, bonus };
     this.jobs.push(job);
@@ -280,6 +356,11 @@ class Game {
     if ((station.fudged && !def.inspector) || station.flatter) this.pendingInspections.push({ t: G.time + rand(50, 100), site: def.title, caught: Math.random() < (station.fudged ? 0.6 : 0.45) });
     G.sfx.cash();
     setTimeout(() => G.ui.invoice(`🧾 ${def.title}`, lines, total, stars, extra), 1400);
+    if (def.training) {
+      this.trained = true;
+      G.ui.radio('Darlene', TRAINING_DONE);
+      this.dealDay(TRAINING_SITE);
+    }
     const next = this.owed()[0];
     this.selected = next ?? this.jobs.find((j) => !j.done) ?? null;
     if (!next && !this.plan.length) setTimeout(() => G.ui.radio('Darlene', DARLENE.allDone), 2500);
@@ -321,6 +402,7 @@ class Game {
           : 'Darlene: "I am updating my résumé. And yours. Yours mostly."';
     const jobsLine = [[`Jobs completed: ${this.starList.length} (net of everything)`, this.earned - lines.reduce((s, l) => s + Math.min(0, l[1]), 0)]];
     this.day++;
+    this.live = false;
     this.store();
     G.ui.open({
       title: '🕔 End of day',
@@ -385,6 +467,16 @@ class Game {
   }
 
   update(dt) {
+    this.saveT -= dt;
+    if (this.saveT <= 0) {
+      this.saveT = 3;
+      this.store();
+    }
+    // the first job runs off the clock: no pop-ups, no raccoon, no nagging
+    if (this.training) {
+      for (const j of this.jobs) j.station.update(dt);
+      return;
+    }
     this.clock += dt * MIN_PER_SEC;
     while (this.plan.length && this.clock >= this.plan[0].at) this.addJob(this.plan.shift().order, true);
     this.keepTruckJob(dt);
@@ -428,7 +520,14 @@ class Game {
     const P = G.player;
     const j = this.selected && !this.selected.done ? this.selected : this.owed()[0] ?? this.jobs.find((x) => !x.done);
     let text, target, label;
-    if (j) {
+    const lesson = this.training;
+    obj.classList.toggle('coach', !!lesson);
+    if (lesson) {
+      const c = coach(lesson);
+      text = `🎓 TRAINING\n${c.text}`;
+      target = c.target;
+      label = 'Next step';
+    } else if (j) {
       const def = j.station.job;
       text = `${j.bonus ? 'BONUS · ' : ''}${def.title} · ${j.station.headline()}\n${j.station.objective()}`;
       if (j.bonus && !this.owed().length && !this.plan.length) text += '\n(Board is clear: punch out at the shop whenever)';
@@ -540,8 +639,12 @@ async function boot() {
     input.endFrame();
   }
 
-  game.startDay();
+  // a saved day is rebuilt at clock-in; until then the title screen shows an empty morning
+  game.startDay(!!game.pending);
   G.ui.clearRadio();
+  const keep = () => { if (game.started) game.store(); };
+  addEventListener('pagehide', keep);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keep(); });
 
   let last = performance.now();
   function frame(now) {
@@ -556,26 +659,28 @@ async function boot() {
   const title = document.getElementById('title');
   const start = document.getElementById('start');
   start.disabled = false;
-  start.textContent = game.day > 1 ? `CLOCK IN · DAY ${game.day}` : 'CLOCK IN';
+  start.textContent = game.pending ? `CONTINUE · DAY ${game.day}` : game.day > 1 ? `CLOCK IN · DAY ${game.day}` : 'CLOCK IN';
   const begin = () => {
     G.sfx.unlock();
     G.sfx.good(); // if you can't hear this, something is wrong
     title.style.display = 'none';
+    const resumed = game.resume();
     game.started = true;
     G.input.active = true;
     G.input.lock();
-    G.ui.radio('Darlene', game.day === 1 ? DARLENE.dayStart[0] : pick(DARLENE.dayStart));
-    if (game.day === 1) G.ui.radio('Darlene', DARLENE.firstDay);
+    if (resumed) G.ui.radio('Darlene', `Right where you left off, ${game.clockText()}. I remember everything. It is a curse.`);
+    else if (!game.training) G.ui.radio('Darlene', pick(DARLENE.dayStart));
+    else {
+      G.ui.radio('Darlene', DARLENE.dayStart[0]);
+      G.ui.radio('Darlene', TRAINING_INTRO);
+    }
     G.ui.setMode('foot');
   };
   start.addEventListener('click', begin);
   const reset = document.getElementById('reset');
-  reset.style.display = game.day > 1 ? '' : 'none';
+  reset.style.display = game.day > 1 || game.pending ? '' : 'none';
   reset.addEventListener('click', () => {
-    game.day = 1;
-    game.money = 0;
-    game.store();
-    game.startDay();
+    game.newCareer();
     G.ui.clearRadio();
     reset.style.display = 'none';
     start.textContent = 'CLOCK IN';

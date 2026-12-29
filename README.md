@@ -4,7 +4,7 @@ A comedy 3D browser game about being a truck scale technician at a company that 
 
 **Play it:** https://xtim8719xcopilot.github.io/scale-man/
 
-Works in a desktop or phone browser (phones: hold it sideways). Progress is saved in your own browser.
+Works in a desktop or phone browser (phones: hold it sideways). Your first job is walked through step by step (skip it from the pause menu). The game saves itself in your own browser every few seconds, so you can close it mid-day and continue later.
 
 ## Testing it? Tell us what broke
 

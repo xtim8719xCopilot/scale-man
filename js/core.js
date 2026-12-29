@@ -68,6 +68,22 @@ export function removeItem(it) {
   G.world.removeRigidBody(it.body);
 }
 
+const cm = (v) => Math.round(v * 1000) / 1000;
+
+// where a loose item is, in a form that survives a reload
+export function itemState(it) {
+  if (!it.recipe) return null;
+  const p = it.body.translation(), q = it.body.rotation();
+  return { r: it.recipe, p: [cm(p.x), cm(p.y), cm(p.z)], q: [cm(q.x), cm(q.y), cm(q.z), cm(q.w)] };
+}
+
+export function itemFrom(state, def, extra) {
+  const [x, y, z] = state.p, [qx, qy, qz, qw] = state.q;
+  const it = spawnItem(def, { x, y, z }, extra);
+  it.body.setRotation({ x: qx, y: qy, z: qz, w: qw }, true);
+  return it;
+}
+
 export function addInteractable(o) {
   G.interactables.add(o);
   return o;
