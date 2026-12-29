@@ -1,6 +1,7 @@
 // Parts, customers, trouble calls, the lies, the truth, and the tools.
 // A work order = one customer (truck or floor scale) + one kind of complaint.
 import { mixUp } from './mixups.js';
+import { rollCause, rollSurprise, makeMuck } from './faults.js';
 
 export const PARTS = {
   lc_floor: { name: 'Floor scale load cell', icon: '🗜️', desc: 'Shear beam. For floor and livestock decks. Rated for one cow.' },
@@ -90,7 +91,7 @@ export const CUSTOMERS = {
   },
 };
 
-// Every fault: the lies the customer tells, what your test shows, and what really happened.
+// What goes on the ticket. Where an issue lists `causes`, one is rolled at random for that scale (see faults.js).
 export const ISSUES = {
   no_power: {
     ticket: 'No power to scale',
@@ -114,63 +115,48 @@ export const ISSUES = {
   },
   no_weight: {
     ticket: 'Powers up, no weight',
-    faults: [
-      {
-        part: 'indicator',
-        lies: ['It did this by itself. Software. It updated or something.', 'Never touched the box. I barely know where the box is.'],
-        clue: 'No excitation voltage leaving the indicator. The keypad has a perfect round dent the size of a hammer.',
-        truth: 'Someone "fixed" the indicator with a claw hammer. Several times. With feeling.',
-        confess: "It was blinking at me. I don't care to be blinked at.",
-      },
-      {
-        part: 'jbox',
-        lies: ["Nobody's had that little box open. I don't even have a screwdriver.", 'It was like that when we bought the building.'],
-        clue: 'Inside the J-box: three wires on the floor of it, one twisted together with a bread tie.',
-        truth: '"Cousin Ricky" tidied the wiring. Ricky is not a scale technician. Ricky sells hot tubs.',
-        confess: "Ricky said he watched a video. It was about pools.",
-      },
-      {
-        part: 'cable',
-        lies: ["Rats. It's always rats. Huge ones. You should see 'em.", 'Cable? What cable? We run it wireless. Probably.'],
-        clue: 'The home-run cable is sliced clean. Rats do not usually bite in a perfectly straight line with a string trimmer.',
-        truth: 'Weed whacker. The cable never stood a chance.',
-        confess: "The weeds were disrespecting me. The cable was in with a bad crowd.",
-      },
+    causes: { truck: ['indicator', 'jbox_dead', 'home_cable'], floor: ['indicator', 'jbox_dead', 'home_cable'] },
+    lies: [
+      'It did this by itself. Software. It updated or something.', "Nobody's had that little box open. I don't even have a screwdriver.",
+      'Cable? What cable? We run it wireless. Probably.', 'It was like that when we bought the building.',
     ],
     invoice: [['No-weight troubleshooting', 260]],
   },
   inaccurate: {
     ticket: 'Scale inaccurate',
-    faults: [
-      {
-        part: 'load_cell', corner: true,
-        lies: ['Nothing heavy has ever hit it. Not once. It lives a gentle life.', "It's off a hair. I don't know why. Forklift? We don't even HAVE a forklift."],
-        clue: 'One load cell signal is way out of family with the others. There is also a suspicious streak of yellow forklift paint.',
-        truth: 'A forklift has been using one corner as a parking brake. For years.',
-        confess: "Okay. We have a forklift. His name is Dennis and we don't discuss Dennis.",
-      },
+    causes: { truck: ['cell_wrong', 'buildup', 'binding', 'cable_wet'], floor: ['cell_wrong', 'buildup', 'cable_wet'] },
+    lies: [
+      'Nothing heavy has ever hit it. Not once. It lives a gentle life.', "It's off a hair. I don't know why. Forklift? We don't even HAVE a forklift.",
+      'It only reads light for the drivers we like.', 'We checked it against the other load. Which we weighed on this scale.',
     ],
-    invoice: [['Accuracy service', 250], ['Corner testing', 90]],
+    invoice: [['Accuracy service', 250]],
+  },
+  dead_section: {
+    ticket: "A section won't weigh",
+    causes: { truck: ['cell_dead', 'cable_cut'] },
+    lies: [
+      'The one end is just shy.', 'Trucks weigh less if they park over yonder. We have been calling it a discount.',
+      'We never had a loader near it. We park the loader ON it, but never near it.', 'It weighs fine. It just does not weigh THERE.',
+    ],
+    invoice: [['Section troubleshooting', 270], ['Cell testing', 90]],
   },
   erratic: {
     ticket: 'Weight jumping around',
-    faults: [
-      {
-        part: 'jbox',
-        lies: ['Bone dry. That box has never seen water in its life.', "Sunspots. My nephew says it's sunspots."],
-        clue: 'You open the J-box and a cup of water and one extremely relaxed frog come out.',
-        truth: 'They pressure washed straight into the J-box with the lid off.',
-        confess: "The lid was in the way of the washing.",
-      },
-      {
-        part: 'cable',
-        lies: ['It only does it when the wind blows east. Or Tuesdays.', 'Ghost. We had a priest out. He also could not read the scale.'],
-        clue: 'The cable jacket is chewed to lace, and there is a half-eaten dog biscuit next to it.',
-        truth: 'The company mascot, a beagle named Deputy, has been napping on and eating the cable.',
-        confess: "You leave Deputy out of this. He is a good boy who makes choices.",
-      },
+    causes: { truck: ['jbox_wet', 'cable_wet'], floor: ['jbox_wet', 'cable_wet'] },
+    lies: [
+      'Bone dry. That box has never seen water in its life.', "Sunspots. My nephew says it's sunspots.",
+      'It only does it when the wind blows east. Or Tuesdays.', 'Ghost. We had a priest out. He also could not read the scale.',
     ],
     invoice: [['Intermittent fault hunting', 230], ['Wildlife mediation', 40]],
+  },
+  washed: {
+    ticket: 'Acting up since it got washed',
+    causes: { truck: ['cell_dead', 'cell_wrong', 'cable_wet', 'jbox_wet'], floor: ['cell_dead', 'cell_wrong', 'cable_wet', 'jbox_wet'] },
+    lies: [
+      'We did NOT wash it. It rained. Very precisely. With soap.', 'Just a little rinse. Thirty minutes. Each side.',
+      'It was fine before Todd got the pressure washer. Unrelated.', 'We only washed the top. And the underneath. And the box.',
+    ],
+    invoice: [['Water damage troubleshooting', 290]],
   },
   remote: {
     ticket: 'Remote display dead',
@@ -211,12 +197,12 @@ export const ISSUES = {
   },
   zero: {
     ticket: "Won't return to zero",
-    debris: true,
-    lies: ["Deck is spotless under there. I'd eat off it. I HAVE.", 'Nobody has dumped anything near it. We are very careful people.'],
-    clue: 'You shine a light under the deck. There is enough rock packed in there to start a second quarry.',
-    truth: 'The loader has been "overshooting a little" since spring.',
-    confess: "It's only a little overshooting. Over and over. Forever.",
-    invoice: [['Zero return service', 160], ['Excavation', 110]],
+    causes: { truck: ['debris', 'buildup', 'binding'], floor: ['debris', 'buildup'] },
+    lies: [
+      "Deck is spotless under there. I'd eat off it. I HAVE.", 'Nobody has dumped anything near it. We are very careful people.',
+      'It goes back to zero. Eventually. Spiritually.',
+    ],
+    invoice: [['Zero return service', 160]],
   },
   wash: {
     ticket: 'Pressure wash and clean',
@@ -249,6 +235,7 @@ export const SUSPECTS = [
   ['power', 'Bad power supply'], ['indicator', 'Bad indicator'], ['jbox', 'Bad J-box'], ['cable', 'Damaged cable'],
   ['load_cell', 'Bad load cell'], ['remote', 'Dead remote display'], ['printer', 'Jammed or dead printer'],
   ['unplugged', "It's just unplugged"], ['debris', 'Junk under the deck'],
+  ['buildup', 'Gunk packed around the load cells'], ['binding', 'Check rod or bolt binding'],
 ];
 
 // What each test point says when it is NOT the problem.
@@ -261,56 +248,81 @@ export const HEALTHY = {
   remote: 'Remote display is getting signal and showing what it is told.',
   printer: 'Printer feeds fine. Paper is in the right way round, which is frankly a shock.',
   debris: 'Under the deck: a french fry, a penny, nothing that matters.',
+  buildup: 'Load cell pockets are clean enough. Suspiciously clean, for this outfit.',
+  binding: 'Check rods and bumper bolts have their gap. The deck floats like it should.',
 };
 export const CHECKS = {
   power: ['Meter the power supply', 'meter'], indicator: ['Meter the indicator', 'meter'], jbox: ['Open up the J-box', 'phillips'],
   cable: ['Trace the cable by hand', 'hands'], load_cell: ['Meter the load cells', 'meter'], remote: ['Meter the remote display', 'meter'],
   printer: ['Pop open the printer', 'flathead'], debris: ['Peek under the deck', 'flathead'],
+  buildup: ['Inspect the load cell pockets', 'hands'], binding: ['Check the check rods', 'wrench'],
 };
 
 export const TRUCK_SITES = Object.keys(CUSTOMERS).filter((k) => CUSTOMERS[k].kind === 'truck');
 
-const TRUCK_ISSUES = ['no_power', 'no_weight', 'inaccurate', 'erratic', 'remote', 'printer', 'lightning', 'zero', 'wash', 'routine', 'cert'];
-export const issuesFor = (site) => (CUSTOMERS[site].kind === 'truck' || CUSTOMERS[site].cow ? TRUCK_ISSUES : [...TRUCK_ISSUES, 'install']);
+const FLOOR_ISSUES = ['no_power', 'no_weight', 'inaccurate', 'erratic', 'washed', 'remote', 'printer', 'lightning', 'zero', 'wash', 'routine', 'cert'];
+const TRUCK_ISSUES = [...FLOOR_ISSUES, 'dead_section'];
+export const issuesFor = (site) => {
+  const c = CUSTOMERS[site];
+  return c.kind === 'truck' ? TRUCK_ISSUES : c.cow ? FLOOR_ISSUES : [...FLOOR_ISSUES, 'install'];
+};
 
 const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
 
-export function makeOrder(site, issueId, faultIndex, heard) {
+// `causeIndex` pins the cause (for testing); left out, it is rolled
+export function makeOrder(site, issueId, causeIndex, heard) {
   const c = CUSTOMERS[site];
   const issue = ISSUES[issueId];
-  let faults = [], lie = issue.say, truth = issue.truth, confess = issue.confess;
-  let unplugged = false;
-  if (issue.all) {
+  const truck = c.kind === 'truck';
+  const cells = truck ? 2 * (c.scale.sections + 1) : 4;
+  let faults = [], lie = issue.say, truth = issue.truth, confess = issue.confess, clue;
+  let unplugged = false, muck = null, binding = false, debris = false, surprise = null, cause = null, extra = [];
+  if (issue.causes) {
+    const r = rollCause(site, truck, cells, issue.causes[c.kind === 'truck' ? 'truck' : 'floor'], causeIndex);
+    ({ faults, muck, binding, debris, truth, confess, clue } = r);
+    cause = r.name;
+    extra = r.invoice;
+    lie = pickOne(issue.lies);
+  } else if (issue.all) {
     faults = issue.all.map((f) => ({ ...f }));
     lie = pickOne(issue.lies);
+    // a big enough zap takes a load cell with it
+    if (truck && Math.random() < 0.4) faults.push({ part: 'load_cell', corner: true, mode: 'dead', cell: Math.floor(Math.random() * cells), clue: 'One cell is dead and there is a scorch mark on it. It saw God.' });
   } else if (issue.faults) {
-    const f = issue.faults[faultIndex] ?? pickOne(issue.faults);
+    const f = issue.faults[causeIndex] ?? pickOne(issue.faults);
     lie = pickOne(f.lies);
     truth = f.truth;
     confess = f.confess;
     if (f.part === null) unplugged = f.clue;
     else faults = [{ ...f }];
   } else if (issue.lies) lie = pickOne(issue.lies);
-  const lc = c.kind === 'truck' ? 'lc_truck' : 'lc_floor';
-  for (const f of faults) if (f.part === 'load_cell') f.part = lc;
+  // washing and routine visits turn things up
+  if (issue.wash) {
+    muck = makeMuck(site, cells);
+    if (Math.random() < 0.5) surprise = rollSurprise(site, truck, cells);
+  } else if (issue.tighten && Math.random() < 0.4) muck = makeMuck(site, cells);
+  else if (cause === 'packed load cells' && Math.random() < 0.3) surprise = rollSurprise(site, truck, cells);
+  const lc = truck ? 'lc_truck' : 'lc_floor';
+  for (const f of [...faults, ...(surprise ? [surprise.fault] : [])]) if (f.part === 'load_cell') f.part = lc;
   // what Darlene wrote down, which may have little to do with any of the above
-  const need = issue.install ? [issue.install] : issue.wash ? ['washer'] : faults.map((f) => (f.part === lc ? 'load_cell' : f.part));
-  const key = issue.wash ? 'wash' : faults.length ? need[0] : unplugged ? 'power' : 'routine';
+  const washing = !!(issue.wash || muck);
+  const need = issue.install ? [issue.install] : [...faults.map((f) => (f.part === lc ? 'load_cell' : f.part)), ...(washing ? ['washer'] : [])];
+  const key = faults.length ? need[0] : washing ? 'wash' : unplugged ? 'power' : 'routine';
   const mix = mixUp(key, need, heard);
   const bring = mix.bring.map((id) => (id === 'load_cell' ? lc : id));
   const advice = bring.length ? bring.map((id) => PARTS[id].name).join(' + ') : 'nothing but the test weights';
   const ticket = mix.ticket ?? issue.ticket;
   return {
-    site, issue: issueId,
+    site, issue: issueId, symptom: !!issue.causes, cause,
     title: c.title, ticket, realTicket: issue.ticket, advice, mixed: mix.mixed, correction: mix.correction, blunder: mix.blunder,
     kind: c.kind, what: c.what,
     need: c.need, kit: c.kit, scale: c.scale, junk: [...c.junk], cat: c.cat, cow: c.cow, flatter: c.flatter && ['routine', 'cert', 'inaccurate'].includes(issueId),
     greet: c.greet, nag: c.nag, done: c.done, bonk: c.bonk,
-    lie, truth, confess, clue: issue.clue,
-    faults, unplugged,
-    debris: issue.debris, wash: issue.wash, tighten: issue.tighten, shift: issue.shift, inspector: issue.inspector, install: issue.install,
+    lie, truth, confess, clue,
+    faults, unplugged, muck, binding, debris, surprise,
+    wash: issue.wash, tighten: issue.tighten, shift: issue.shift, inspector: issue.inspector, install: issue.install,
     dispatch: `${c.title}, ${c.what}. ${mix.say}`,
-    invoice: [['Travel (there was traffic: one cow)', 45], ...issue.invoice, ...(c.kind === 'truck' ? [['Heavy scale rate (200,000 lb)', 650]] : [])],
+    invoice: [['Travel (there was traffic: one cow)', 45], ...issue.invoice, ...extra, ...(truck ? [['Heavy scale rate (200,000 lb)', 650]] : [])],
   };
 }
 

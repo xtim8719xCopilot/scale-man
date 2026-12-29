@@ -199,7 +199,10 @@ export class UI {
           card.appendChild(el('p', 'kit', `📻 Darlene wrote: "${def.ticket}". Bring: ${def.advice}.`));
           card.appendChild(el('p', 'sym', s.talked ? `🗣 Customer says: "${def.lie}"` : '🗣 Customer: not asked yet. Do not assume the office got it right.'));
           if (s.talked && def.correction) card.appendChild(el('p', 'sym', `🗣 ${def.correction}`));
-          if (s.known) card.appendChild(el('p', 'kit', `✅ Actually: ${def.realTicket}${s.parts.length ? `. Needs: ${s.parts.map((p) => PARTS[p.id].name).join(' + ')}` : ''}`));
+          if (s.known) {
+            const needs = [...s.parts.filter((p) => !p.hidden).map((p) => PARTS[p.id].name), ...(s.muck.length || def.wash ? [PARTS.washer.name] : [])];
+            card.appendChild(el('p', 'kit', `✅ Actually: ${def.realTicket}${needs.length ? `. Needs: ${needs.join(' + ')}` : ''}`));
+          }
           for (const [label, text] of j.station.notes) card.appendChild(el('p', 'kit', `🔍 ${label}: ${text}`));
           card.appendChild(el('p', 'kit', `Test load: ${def.kit}`));
           if (!j.done) {
@@ -460,10 +463,10 @@ export class UI {
       cls: 'wide',
       build: (body) => {
         body.appendChild(el('p', 'kit', `Office says: "${station.job.ticket}"`));
-        body.appendChild(el('p', 'sym', `They say: "${station.job.lie}"`));
+        body.appendChild(el('p', 'sym', `They say: "${station.story.lie}"`));
         const notes = el('div', 'card');
         notes.appendChild(el('h3', '', 'Your notes'));
-        if (!station.notes.size) notes.appendChild(el('p', 'kit', 'You have not tested anything. Bold. Close this and go poke the J-box, indicator, power supply, cable, load cells, printer, remote, or look under the deck.'));
+        if (!station.notes.size) notes.appendChild(el('p', 'kit', 'You have not tested anything. Bold. Close this and go poke the J-box, indicator, power supply, cable, load cells and their pockets, check rods, printer, remote, or look under the deck.'));
         for (const [label, text] of station.notes) notes.appendChild(el('p', 'kit', `${label}: ${text}`));
         body.appendChild(notes);
         const grid = el('div', 'row');

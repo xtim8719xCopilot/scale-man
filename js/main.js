@@ -41,6 +41,7 @@ class Game {
     const save = this.loadSave();
     this.day = save.day;
     this.money = save.money;
+    this.recent = save.recent ?? [];
     this.marker = new THREE.Group();
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.6, 4), new THREE.MeshBasicMaterial({ color: 0xfacc15, fog: false }));
     cone.rotation.x = Math.PI;
@@ -58,7 +59,7 @@ class Game {
   }
 
   store() {
-    try { localStorage.setItem(SAVE, JSON.stringify({ day: this.day, money: this.money })); } catch { /* not fatal */ }
+    try { localStorage.setItem(SAVE, JSON.stringify({ day: this.day, money: this.money, recent: this.recent })); } catch { /* not fatal */ }
   }
 
   addShop() {
@@ -169,24 +170,21 @@ class Game {
     this.raccoonT = rand(60, 100);
     this.leftWarned = new Set();
 
-    let orders;
-    if (this.day === 1) {
-      // mostly truck scales, and Darlene starts as she means to go on
-      orders = [['quarry', 'remote', 0, 'printer'], ['grain', 'inaccurate', 0, 'routine'], ['deli', 'no_power', 0, 'indicator'], ['mine', 'routine', 0, 'load_cell']];
-    } else {
-      // every truck scale, plus one little floor job to keep you humble
-      const trucks = [...TRUCK_SITES].sort(() => Math.random() - 0.5);
-      const small = pick(Object.keys(CUSTOMERS).filter((s) => !isTruck(s)));
-      const sites = [trucks[0], trucks[1], small, ...trucks.slice(2)];
-      const used = new Set();
-      orders = sites.map((site) => {
-        const options = issuesFor(site);
-        const fresh = options.filter((i) => !used.has(i));
-        const issue = pick(fresh.length ? fresh : options);
-        used.add(issue);
-        return [site, issue];
-      });
-    }
+    // every truck scale, plus one little floor job to keep you humble. What is wrong with each is anybody's guess.
+    const trucks = [...TRUCK_SITES].sort(() => Math.random() - 0.5);
+    const small = pick(Object.keys(CUSTOMERS).filter((s) => !isTruck(s)));
+    const sites = [trucks[0], trucks[1], small, ...trucks.slice(2)];
+    const used = new Set();
+    const orders = sites.map((site) => {
+      const options = issuesFor(site);
+      const unused = options.filter((i) => !used.has(i));
+      const fresh = unused.filter((i) => !this.recent.includes(i));
+      const issue = pick(fresh.length ? fresh : unused.length ? unused : options);
+      used.add(issue);
+      this.recent = [...this.recent, issue].slice(-7);
+      return [site, issue];
+    });
+    this.store();
     this.plan = orders.slice(3).map((order, i) => ({ order, at: [10 * 60 + 15, 12 * 60 + 30, 14 * 60 + 15][i] }));
     for (const order of orders.slice(0, 3)) this.addJob(order);
     this.selected = this.jobs[0];
@@ -259,6 +257,7 @@ class Game {
     job.done = true;
     const lines = def.invoice.map((l) => [...l]);
     const extra = [];
+    if (station.sprung) lines.push(['Repair discovered by washing', 240]);
     if (def.blunder) lines.push([...def.blunder.line]);
     if (station.couriers) lines.push([`Dwayne "express" delivery × ${station.couriers}`, -60 * station.couriers]);
     if (station.flatter) lines.push(['Tip from Chad ("you get me, bro")', 40]);
@@ -273,6 +272,8 @@ class Game {
     this.earned += total;
     this.starList.push(stars);
     extra.push(`SERVICE REPORT. Office wrote down: ${def.ticket}. Actual job: ${def.realTicket}. ${def.mixed ? 'Close enough, per the office.' : 'They matched. Nobody can explain it.'}`);
+    const found = [def.cause, def.muck && def.cause !== 'packed load cells' ? `load cells buried in ${def.muck.name}` : null, station.sprung ? `${def.surprise.name}, found after washing` : null].filter(Boolean);
+    if (found.length) extra.push(`Found: ${found.join('; ')}.`);
     if (station.spec.sections) extra.push(`As found by section: ${station.asFoundSec.map((v, i) => `${i + 1}: ${v ?? '?'}`).join(' · ')} lb. As left: ${station.fudged ? '"within tolerance" (ahem)' : 'all within one division'}.`);
     else if (station.asFound !== null) extra.push(`As found: ${station.asFound} ${station.spec.unit}   As left: ${station.asLeft} ${station.spec.unit}${station.fudged ? '  (ahem)' : ''}`);
     extra.push('Do not forget your test weights. They are yours, they are expensive, and they do not walk.');

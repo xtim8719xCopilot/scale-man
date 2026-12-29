@@ -6,6 +6,7 @@ import * as M from './models.js';
 import { Customer, Cow } from './npcs.js';
 import { CUSTOMERS, PARTS, DARLENE, TOOLS, WIRES, PART_TOOL, TICKET_JOKES, CHECKS, HEALTHY, SUSPECTS, toolName } from './jobs.js';
 import { REACTIONS, DWAYNE } from './mixups.js';
+import { cellName } from './faults.js';
 
 const corners = (x, y, z) => [[-x, y, -z], [x, y, -z], [-x, y, z], [x, y, z]];
 
@@ -86,12 +87,13 @@ export class Station {
     this.loose = []; // items this station spawned
     this.extras = []; // meshes added straight to the scene
     this.installed = !job.install;
-    this.parts = job.faults.map((f) => {
-      const at = this.spec.comps[f.part];
-      return { ...f, id: f.part, done: false, index: Math.floor(Math.random() * (Array.isArray(at?.[0]) ? at.length : 4)) };
-    });
+    this.parts = [];
+    for (const f of job.faults) this.addPart(f);
+    this.binding = job.binding ? { done: false } : null;
+    this.muck = [];
+    this.story = { lie: job.lie, truth: job.truth, confess: job.confess };
+    this.sprung = false; // has washing turned up something new
     this.plugged = !job.unplugged;
-    this.badCorner = this.parts[0]?.corner ? this.parts[0].index : -1;
     this.cornerSeen = new Set();
     this.flags = [];
     this.tilt = { x: (Math.random() < 0.5 ? -1 : 1) * rand(0.35, 0.8), y: (Math.random() < 0.5 ? -1 : 1) * rand(0.35, 0.8) };
@@ -254,18 +256,10 @@ export class Station {
           g.add(m);
           return m;
         };
-        const good = make(false);
-        const fault = this.parts.find((f) => f.id === id && (!many || f.index === i));
-        if (fault) {
-          // the damage is hidden until diagnosed
-          fault.cover = good;
-          fault.badMesh = make(true);
-          fault.badMesh.visible = false;
-          fault.at = i;
-        }
-        return good;
+        return make(false);
       });
     }
+    for (const p of this.parts) this.mountFault(p); // the damage is hidden until diagnosed
     if (!this.installed) {
       for (const list of Object.values(this.compMeshes)) for (const m of list) m.visible = false;
       for (const sc of this.screens) sc.mesh.visible = sc.post.visible = false;
@@ -283,6 +277,38 @@ export class Station {
     this.sticker.mesh.position.set(r.pos[0], r.pos[1] - r.h / 2 - 0.16, r.pos[2] + 0.02);
     this.sticker.mesh.visible = false;
     g.add(this.sticker.mesh);
+  }
+
+  addPart(f) {
+    const p = { ...f, id: f.part, done: false };
+    this.parts.push(p);
+    return p;
+  }
+
+  // the broken version of a part, hidden under the good-looking one
+  mountFault(p) {
+    const at = this.spec.comps[p.id];
+    const make = (bad, pos) => {
+      const m = M.part(p.id, bad).mesh;
+      m.position.set(pos[0], p.id === 'remote' ? pos[1] - 0.6 : pos[1], pos[2]);
+      m.scale.setScalar(this.kind === 'floor' ? 0.75 : 1.15);
+      this.group.add(m);
+      return m;
+    };
+    if (Array.isArray(at[0])) {
+      p.pos = at[p.cell];
+      p.cover = this.compMeshes[p.id][p.cell];
+    } else if (p.cell !== undefined) {
+      // one load cell's own cable: the damage is partway along its run
+      const [x, , z] = this.spec.comps.lc_truck[p.cell];
+      p.pos = [Math.sign(x) * 2.68, 0.1, Math.abs(z) < 1.6 ? 1.2 : z * 0.6];
+      p.cover = make(false, p.pos);
+    } else {
+      p.pos = at;
+      p.cover = this.compMeshes[p.id][0];
+    }
+    p.badMesh = make(true, p.pos);
+    p.badMesh.visible = false;
   }
 
   // you cannot walk (or drive) through the indicator stand any more
@@ -369,6 +395,22 @@ export class Station {
       for (const x of [-0.05, 0.05]) box(this.group, 0.03, 0.08, 0.02, 0x111827, -1.75 + x, 0.52, 0.34, false);
       if (j.unplugged) this.plugItem = this.spawn(M.plug(), -2.0, 0.15, 1.0);
     }
+    for (const cell of j.muck?.cells ?? []) {
+      const [x, , z] = s.comps[this.kind === 'truck' ? 'lc_truck' : 'lc_floor'][cell];
+      const small = this.kind === 'truck' ? 1 : 0.6;
+      const m = group(this.group, x, 0.08, z);
+      for (let i = 0; i < 6; i++) {
+        const b = ball(m, rand(0.14, 0.3) * small, j.muck.color, rand(-0.22, 0.22) * small, rand(0, 0.12), rand(-0.45, 0.45) * small);
+        b.scale.y = 0.6;
+      }
+      this.muck.push({ mesh: m, cell, hp: 1 });
+    }
+    if (this.binding) {
+      // a check rod, cranked tight, near one end
+      const at = this.rodPos = [-(s.hx + 0.2), 0.3, s.hz - 1.4];
+      box(this.group, 0.5, 0.07, 0.07, 0x475569, at[0], at[1], at[2]);
+      this.rodNut = box(this.group, 0.16, 0.16, 0.16, 0xdc2626, at[0] - 0.22, at[1], at[2]);
+    }
     if (j.debris) {
       this.debris = corners(s.hx + 0.28, 0.14, s.hz * 0.6).slice(0, 3).map(([x, y, z]) => {
         const m = group(this.group, x, y, z);
@@ -405,18 +447,15 @@ export class Station {
       add('plug', 'Plug it into the outlet');
       if (j.cat) add('cat', 'Put Chairman Meow in his crate');
     }
-    if (this.parts.length || j.unplugged || j.debris) add('diagnose', 'Find the real problem: test things, then write it up at the indicator');
+    if (this.parts.length || j.unplugged || j.symptom) add('diagnose', 'Find the real problem: test things, then write it up at the indicator');
     if (j.unplugged) add('plug', 'Plug. It. In.');
-    this.parts.forEach((p, i) => {
-      const name = PARTS[p.id].name.toLowerCase();
-      if (p.corner) add('corners', this.kind === 'truck' ? 'Find the bad cell: meter them at the J-box (multimeter), or drive the test load over each row' : 'Corner test: set a test weight on each corner', i);
-      add('pull', `Pull the dead ${name} (${toolName(PART_TOOL[p.id])})`, i);
-      add('fit', `Carry a new ${name} over and set it in`, i);
-      add('wire', 'Terminate the wires (Tweeker)', i);
-    });
-    if (this.parts.some((p) => p.id === 'printer')) add('print', 'Print a test ticket');
+    // clean first, then repair
+    if (this.muck.length && !j.wash) add('muck', `Blast the ${j.muck.name} off the load cells (pressure washer)`);
     if (j.debris) add('debris', 'Pry the debris out from under the deck (flathead)');
-    if (j.wash) add('wash', 'Pressure wash the deck (hold USE with the wand)');
+    if (this.binding) add('binding', 'Back off the check rod that is jammed tight (wrench)');
+    if (j.wash) add('wash', 'Pressure wash the deck and the load cell pockets (hold USE with the wand)');
+    this.parts.forEach((p, i) => S.push(...this.partSteps(i)));
+    if (this.parts.some((p) => p.id === 'printer')) add('print', 'Print a test ticket');
     if (j.tighten) add('tighten', 'Snug up the J-box terminals (Tweeker)');
     if (this.kind !== 'truck' && (j.install || j.shift || j.tighten || this.parts.some((p) => p.corner))) add('level', 'Level the scale (wrench)');
     if (j.shift) add('shift', this.kind === 'truck' ? 'Shift test for Dimwald: test load on every section' : 'Shift test for Dimwald: test weight on all four corners');
@@ -424,6 +463,18 @@ export class Station {
     add('sticker', j.inspector ? 'Seal it for the state' : 'Slap on the certification sticker');
     add('sign', `Get ${this.who.name} to sign`);
     this.steps = S;
+  }
+
+  partSteps(i) {
+    const p = this.parts[i], name = PARTS[p.id].name.toLowerCase();
+    const where = p.cell === undefined ? '' : ` at ${cellName(p.cell, this.kind === 'truck')}`;
+    const S = [];
+    const add = (id, text) => S.push({ id, text, part: i });
+    if (p.corner) add('corners', this.kind === 'truck' ? 'Find the bad cell: meter them at the J-box (multimeter), or drive the test load over each row' : 'Corner test: set a test weight on each corner');
+    add('pull', `Pull the dead ${name}${p.corner ? '' : where} (${toolName(PART_TOOL[p.id])})`);
+    add('fit', `Carry a new ${name} over and set it in`);
+    add('wire', 'Terminate the wires (Tweeker)');
+    return S;
   }
 
   get step() { return this.done ? null : this.steps[this.stepI].id; }
@@ -456,15 +507,20 @@ export class Station {
   // parts and gear this job still needs that are nowhere near it
   missing() {
     if (this.done || !this.known) return [];
-    const need = this.parts.filter((p) => !p.done && this.steps.findIndex((s, i) => i >= this.stepI && s.id === 'fit' && this.parts[s.part] === p) >= 0).map((p) => p.id);
+    const need = this.parts.filter((p) => !p.done && !p.hidden && this.steps.findIndex((s, i) => i >= this.stepI && s.id === 'fit' && this.parts[s.part] === p) >= 0).map((p) => p.id);
     if (this.job.install && (this.step === 'haul' || this.step === 'place')) need.push(this.job.install);
-    if (this.job.wash && this.steps.findIndex((s) => s.id === 'wash') >= this.stepI) need.push('washer');
+    if (this.dirty) need.push('washer');
     const near = (p) => Math.hypot(p.x - this.site.spot.x, p.z - this.site.spot.z) < 60;
     return need.filter((id) => !(
       G.player.held?.partId === id
       || [...G.items].some((it) => it.partId === id && near(it.body.translation()))
       || G.vehicles.some((v) => v.cargo.includes(id) && near(v.body.translation()))
     ));
+  }
+
+  // anything left that only water will shift
+  get dirty() {
+    return this.muck.some((m) => m.hp > 0) || !!this.grime?.some((g) => g.hp > 0);
   }
 
   callDwayne(id) {
@@ -505,10 +561,16 @@ export class Station {
     const broken = (id) => this.parts.some((p) => p.id === id && !p.done);
     const dead = broken('power') || broken('indicator') || !this.plugged;
     const soup = broken('jbox');
-    const badCell = this.parts.find((p) => p.id === 'lc_truck' && !p.done);
+    const muddy = new Set(this.muck.filter((m) => m.hp > 0).map((m) => m.cell));
     return this.mv.map((mv, i) => {
-      let text = mv.toFixed(2);
-      if (badCell && badCell.index === i) text = ['0.00', '31.74', '-2.10'][i % 3];
+      // a cell with muck jammed around it sits there already carrying something
+      let text = (mv + (muddy.has(i) ? 1.9 : 0)).toFixed(2);
+      const f = this.parts.find((p) => !p.done && p.cell === i);
+      if (f) {
+        if (f.mode === 'dead') text = '0.00';
+        else if (f.id === 'cable') text = (mv + (Math.random() < 0.5 ? -1 : 1) * rand(3, 9)).toFixed(2);
+        else text = ['31.74', '-2.10'][i % 2];
+      }
       if (soup) text = rand(-9, 30).toFixed(2);
       if (dead) text = '0.00';
       return { name: `Row ${Math.floor(i / 2) + 1} ${i % 2 ? 'right' : 'left'}`, text };
@@ -516,17 +578,17 @@ export class Station {
   }
 
   cellNote() {
-    const bad = this.parts.find((p) => p.id === 'lc_truck' && !p.done);
     const cells = this.cellReadings();
     if (cells.every((c) => c.text === '0.00')) return 'Every cell reads 0.00 mV. No excitation: look upstream (indicator, power, plug).';
     if (this.parts.some((p) => p.id === 'jbox' && !p.done)) return 'Every reading wanders all over. Suspect the box they land in, not the cells.';
-    if (bad) return `${cells[bad.index].name} reads ${cells[bad.index].text} mV. The rest agree with each other.`;
+    const odd = cells.filter((c, i) => Math.abs(c.text - this.mv[i]) > 1);
+    if (odd.length) return `Out of family: ${odd.map((c) => `${c.name} at ${c.text} mV`).join(', ')}. A bad cell, a bad cable or something jamming it all look odd here. Go look.`;
     return 'All cells read like siblings: end rows near 6 mV, inside rows near 9 (they carry more deck). Nothing wrong here.';
   }
 
   condemn(i) {
     if (this.step !== 'corners') return;
-    if (i !== this.fault.index) {
+    if (i !== this.fault.cell) {
       this.misses++;
       G.sfx.bad();
       G.ui.toast('That cell was fine. It will remember this.');
@@ -540,6 +602,7 @@ export class Station {
 
   advance(silent) {
     this.stepI = Math.min(this.stepI + 1, this.steps.length - 1);
+    if (this.step === 'corners' || this.step === 'shift') this.cornerSeen.clear();
     if (!silent) G.sfx.good();
   }
 
@@ -573,6 +636,8 @@ export class Station {
   testPos(id) {
     const s = this.spec;
     if (id === 'debris') return this.world(...s.under);
+    if (id === 'buildup') return this.world(...s.comps[this.kind === 'truck' ? 'lc_truck' : 'lc_floor'][1]);
+    if (id === 'binding') return this.world(...(this.rodPos ?? [-(s.hx + 0.2), 0.3, s.hz - 1.4]));
     if (id === 'load_cell') return this.world(...(this.kind === 'truck' ? s.comps.lc_truck[2 * Math.floor(s.sections / 2) + 1] : s.comps.lc_floor[3]));
     const p = s.comps[id];
     return this.world(p[0], id === 'remote' ? p[1] - 0.6 : p[1], p[2]);
@@ -580,10 +645,16 @@ export class Station {
 
   // what a test point actually shows
   evidence(id) {
-    const bad = this.parts.find((p) => suspectOf(p.id) === id);
-    if (bad) return bad.clue;
-    if (id === 'debris' && this.job.debris) return this.job.clue;
-    if (id === 'power' && this.job.unplugged) return `Power supply meters dead... because nothing is coming in. ${this.job.unplugged}`;
+    const truck = this.kind === 'truck';
+    if (id === 'buildup') {
+      const left = this.muck.filter((m) => m.hp > 0);
+      return left.length ? `Packed with ${this.job.muck.name} at ${left.map((m) => cellName(m.cell, truck)).join(', ')}. The load cells are wearing it like a sweater.` : HEALTHY.buildup;
+    }
+    if (id === 'binding') return this.binding && !this.binding.done ? this.job.clue : HEALTHY.binding;
+    const bad = this.parts.find((p) => !p.done && suspectOf(p.id) === id);
+    if (bad) return id === 'cable' && bad.cell !== undefined ? `The ${cellName(bad.cell, truck)} cable: ${bad.clue}` : bad.clue;
+    if (id === 'debris' && this.debris?.some((x) => !x.out)) return this.job.clue;
+    if (id === 'power' && this.job.unplugged && !this.plugged) return `Power supply meters dead... because nothing is coming in. ${this.job.unplugged}`;
     return HEALTHY[id];
   }
 
@@ -602,35 +673,78 @@ export class Station {
   }
 
   diagnose(chosen) {
-    const truth = new Set(this.parts.map((p) => suspectOf(p.id)));
-    if (this.job.unplugged) truth.add('unplugged');
-    if (this.job.debris) truth.add('debris');
-    const right = chosen.size === truth.size && [...truth].every((x) => chosen.has(x));
+    const need = new Set(this.parts.filter((p) => !p.done).map((p) => suspectOf(p.id)));
+    if (this.job.unplugged && !this.plugged) need.add('unplugged');
+    // [suspect, was ever wrong, still wrong]. Cleaned something before writing it up? Naming it is optional.
+    const fixed = [];
+    for (const [id, had, still] of [
+      ['debris', !!this.debris, !!this.debris?.some((x) => !x.out)],
+      ['buildup', this.muck.length > 0, this.muck.some((m) => m.hp > 0)],
+      ['binding', !!this.binding, !!this.binding && !this.binding.done],
+    ]) {
+      if (still) need.add(id);
+      else if (had) fixed.push(id);
+    }
+    const picked = [...chosen].filter((x) => !fixed.includes(x));
+    const right = picked.length === need.size && picked.every((x) => need.has(x));
     if (!right) {
       this.misses++;
       G.sfx.bad();
-      const partly = [...chosen].some((x) => truth.has(x));
+      const partly = picked.some((x) => need.has(x));
       G.ui.toast(partly ? 'Partly right. There is more (or less) wrong than that.' : 'Nope. You would have replaced a perfectly good part.');
       this.game.say(this.customer, this.who.name, pick(['See? Told you it was mysterious.', 'You sure? You said that with a question mark.', 'My nephew guessed that too. For free.']));
       setTimeout(() => G.ui.radio('Darlene', pick(DARLENE.wrong)), 2000);
       return false;
     }
     G.sfx.good();
-    const lines = [`THEY SAID: "${this.job.lie}"`, `WHAT REALLY HAPPENED: ${this.job.truth}`];
-    if (this.parts.length) lines.push(`You need: ${this.parts.map((p) => `${PARTS[p.id].icon} ${PARTS[p.id].name}`).join(' + ')}`);
-    for (const p of this.parts) if (!p.corner) this.expose(p);
+    const open = this.parts.filter((p) => !p.done);
+    const lines = [`THEY SAID: "${this.story.lie}"`, `WHAT REALLY HAPPENED: ${this.story.truth}`];
+    if (open.length) lines.push(`You need: ${open.map((p) => `${PARTS[p.id].icon} ${PARTS[p.id].name}`).join(' + ')}`);
+    if (this.muck.some((m) => m.hp > 0)) lines.push('Clean it first: 🚿 Pressure washer');
+    for (const p of open) {
+      p.hidden = false;
+      if (!p.corner) this.expose(p);
+    }
     this.advance(true);
     G.ui.note('🕵️ The truth comes out', lines.join('\n'), 'I KNEW IT');
-    setTimeout(() => this.game.say(this.customer, this.who.name, this.job.confess), 1500);
-    if (this.parts.some((p) => !this.game.hasPart(p.id))) setTimeout(() => G.ui.radio('Darlene', pick(DARLENE.forgot)), 7000);
+    const { confess } = this.story;
+    setTimeout(() => this.game.say(this.customer, this.who.name, confess), 1500);
+    if (open.some((p) => !this.game.hasPart(p.id))) setTimeout(() => G.ui.radio('Darlene', pick(DARLENE.forgot)), 7000);
     return true;
+  }
+
+  // washing does not break things. it finds them.
+  springSurprise() {
+    const x = this.job.surprise;
+    this.sprung = true;
+    const p = this.addPart(x.fault);
+    p.hidden = true;
+    this.mountFault(p);
+    this.story = { lie: x.lie, truth: x.truth, confess: x.confess };
+    this.notes.clear();
+    this.zeroOk = false;
+    this.secOk.fill(false);
+    this.asFoundSec.fill(null);
+    this.steps.splice(this.stepI, 0,
+      { id: 'diagnose', text: 'It was weighing until it got washed. Find what died, then write it up' },
+      ...this.partSteps(this.parts.length - 1));
+    G.sfx.bad();
+    G.ui.toast('...and now it does not weigh right. The water found something.');
+    this.game.say(this.customer, this.who.name, x.line);
+    setTimeout(() => G.ui.radio('Darlene', x.darlene), 3000);
+  }
+
+  cleaned() {
+    this.advance();
+    G.ui.toast('You can see steel. Nobody has seen that steel in years.');
+    const more = this.steps.some((s, i) => i >= this.stepI && (s.id === 'muck' || s.id === 'wash'));
+    if (this.job.surprise && !this.sprung && !more) this.springSurprise();
   }
 
   // ---------- interactions ----------
   compPos(part) {
-    const at = this.spec.comps[part.id];
-    const p = Array.isArray(at[0]) ? at[part.at] : at;
-    return this.world(p[0], part.id === 'remote' ? p[1] - 0.6 : p[1], p[2]);
+    const [x, y, z] = part.pos;
+    return this.world(x, part.id === 'remote' ? y - 0.6 : y, z);
   }
 
   scaleLabel() {
@@ -676,8 +790,8 @@ export class Station {
       const [label, tool] = CHECKS[id];
       add({
         radius: 0.4,
-        pos: () => (this.step === 'diagnose' ? this.testPos(id) : away),
-        label: () => (this.step === 'diagnose' && !G.player.held ? (tool === 'hands' ? label : this.needs(label, tool)) : null),
+        pos: () => (this.step === 'diagnose' && !(id === 'binding' && k !== 'truck') ? this.testPos(id) : away),
+        label: () => (this.step === 'diagnose' && !(id === 'binding' && k !== 'truck') && !G.player.held ? (tool === 'hands' ? label : this.needs(label, tool)) : null),
         use: () => this.test(id),
       });
     }
@@ -724,6 +838,21 @@ export class Station {
         this.advance();
       },
     });
+    if (this.binding) add({
+      radius: 0.45,
+      pos: () => (this.step === 'binding' ? this.world(...this.rodPos) : away),
+      label: () => (this.step === 'binding' && !G.player.held ? this.needs('Back off the check rod', 'wrench') : null),
+      use: () => {
+        if (!this.has('wrench')) return;
+        this.binding.done = true;
+        this.rodNut.material = mat(0x22c55e);
+        this.rodNut.rotation.x += 0.8;
+        G.sfx.ratchet();
+        G.sfx.thunk();
+        G.ui.toast('The deck drops a quarter inch and sighs. It has been holding that in for months.');
+        this.advance();
+      },
+    });
     for (const d of this.debris || []) {
       add({
         radius: 0.45,
@@ -754,13 +883,13 @@ export class Station {
       this.talked = true;
       this.advance();
     } else if (this.step === 'sign') this.sign();
-    else if (this.step === 'diagnose') this.game.say(this.customer, this.who.name, `I'm telling you: ${this.job.lie}`);
+    else if (this.step === 'diagnose') this.game.say(this.customer, this.who.name, `I'm telling you: ${this.story.lie}`);
     else this.game.say(this.customer, this.who.name, this.job.nag);
   }
 
   useScale() {
     switch (this.step) {
-      case 'diagnose': G.ui.openDiagnosis(this, SUSPECTS); break;
+      case 'diagnose': G.ui.openDiagnosis(this, SUSPECTS.filter(([id]) => id !== 'binding' || this.kind === 'truck')); break;
       case 'unbox':
         if (!this.has('cutter')) return;
         G.scene.remove(this.boxMesh);
@@ -855,24 +984,22 @@ export class Station {
   // the pressure washer is aimed at the deck: knock the muck off
   spray(point) {
     let hit = false;
-    for (const g of this.grime || []) {
-      if (g.hp <= 0) continue;
-      const p = g.mesh.getWorldPosition(v3());
-      if (Math.hypot(p.x - point.x, p.z - point.z) < 0.7) {
-        g.hp -= 0.08;
-        hit = true;
-        g.mesh.scale.set(Math.max(0.2, g.hp), 0.14 * Math.max(0.2, g.hp), Math.max(0.2, g.hp));
-        if (g.hp <= 0) {
-          g.mesh.visible = false;
-          puff(p, 0x7a5230, 5, 1.2, 0.6);
-          G.sfx.splat();
-        }
+    const blast = (o, rate, reach, flat) => {
+      if (o.hp <= 0) return;
+      const p = o.mesh.getWorldPosition(v3());
+      if (Math.hypot(p.x - point.x, p.z - point.z) >= reach) return;
+      o.hp -= rate;
+      hit = true;
+      const k = Math.max(0.2, o.hp);
+      o.mesh.scale.set(k, flat * k, k);
+      if (o.hp <= 0) {
+        o.mesh.visible = false;
+        puff(p, 0x7a5230, 5, 1.2, 0.6);
+        G.sfx.splat();
       }
-    }
-    if (this.step === 'wash' && this.grime.every((g) => g.hp <= 0)) {
-      this.advance();
-      G.ui.toast('You can see the deck. Nobody has seen the deck in years.');
-    }
+    };
+    for (const g of this.grime || []) blast(g, 0.08, 0.7, 0.14);
+    for (const m of this.muck) blast(m, 0.05, 0.9, 1);
     return hit;
   }
 
@@ -882,8 +1009,9 @@ export class Station {
   // row: which row of load cells the test load is on top of
   load() {
     const s = this.spec;
-    const out = { lb: 0, scaled: 0, weights: 0, player: false, corner: -1, section: -1, row: -1, moving: false };
+    const out = { lb: 0, scaled: 0, weights: 0, player: false, corner: -1, section: -1, row: -1, moving: false, bySection: [] };
     if (!this.installed) return out;
+    out.bySection = Array(s.sections ?? 0).fill(0);
     const inside = (p, m = 0) => {
       const l = this.group.worldToLocal(v3(p.x, p.y, p.z));
       return Math.abs(l.x) < s.hx + m && Math.abs(l.z) < s.hz + m ? l : null;
@@ -892,7 +1020,10 @@ export class Station {
     const secOf = (z) => clamp(Math.floor((z + s.hz) / s.len), 0, s.sections - 1);
     const add = (l, lb) => {
       out.lb += lb;
-      if (truck) out.scaled += lb * this.gain[secOf(l.z)];
+      if (truck) {
+        out.scaled += lb * this.gain[secOf(l.z)];
+        out.bySection[secOf(l.z)] += lb;
+      }
     };
     let sec = null;
     // certified weight: note which corner, section or cell row it landed on
@@ -950,17 +1081,30 @@ export class Station {
     const { d, sections } = this.spec;
     if (!this.plugged) return { text: '', val: NaN, ld };
     let val = (sections ? ld.scaled : raw * this.span) + this.zeroOff;
+    // test load sitting on the sections that lean on a given load cell
+    const near = (cell) => {
+      const r = Math.floor(cell / 2);
+      return (ld.bySection[r - 1] ?? 0) + (ld.bySection[r] ?? 0);
+    };
     for (const p of this.parts) {
       if (p.done) continue;
       if (p.id === 'power') return { text: '', val: NaN, ld };
       if (p.id === 'indicator') return { text: this.noise > 0 ? '8888' : 'HELP', val: NaN, ld };
-      if (p.id === 'jbox' || p.id === 'cable') {
-        if (this.job.issue !== 'erratic') return { text: '----', val: NaN, ld };
+      if (p.cell !== undefined) {
+        if (!sections) {
+          if (ld.corner === p.cell) return { text: ['41337', '-12', '6', '88'][p.cell], val: NaN, ld };
+        } else if (p.mode === 'dead') val -= near(p.cell) + need * 0.07; // that end simply does not register
+        else val += near(p.cell) * p.bias + need * 0.025 + (p.id === 'cable' ? this.noise * need * 0.05 : 0);
+      } else if (p.id === 'jbox' || p.id === 'cable') {
+        if (!p.mode || p.mode === 'dead') return { text: '----', val: NaN, ld };
         val += this.noise * need * 0.4;
       }
-      const overBad = this.badCorner >= 0 && (sections ? ld.row === Math.floor(this.badCorner / 2) : ld.corner === this.badCorner);
-      if (p.id.startsWith('lc_') && overBad) return { text: ['41337', '-12', '6'][this.badCorner % 3], val: NaN, ld };
     }
+    for (const m of this.muck) {
+      if (m.hp > 0) val += (sections ? need * 0.012 + near(m.cell) * 0.025 : need * 0.03) * Math.min(1, m.hp);
+    }
+    // the deck is hanging on the check rod, so the cells only get the leftovers
+    if (this.binding && !this.binding.done) val += need * 0.02 - raw * 0.06;
     if (this.debris?.some((x) => !x.out)) val += need * 0.06;
     if (this.stubborn && raw > 0 && !this.parts.some((p) => !p.done)) val += this.stubborn * d * 2.6;
     if (sections && raw > TRUCK_CAPACITY) return { text: 'OVER', val: NaN, ld };
@@ -1090,13 +1234,13 @@ export class Station {
     const c = !big ? ld.corner : byRow ? ld.row : ld.section;
     if (c < 0 || this.cornerSeen.has(c)) return;
     this.cornerSeen.add(c);
-    const badAt = byRow ? Math.floor(this.badCorner / 2) : this.badCorner;
-    const bad = step === 'corners' && c === badAt;
+    const cell = step === 'corners' ? this.fault.cell : -1;
+    const bad = step === 'corners' && c === (byRow ? Math.floor(cell / 2) : cell);
     const flag = (x, z, red) => {
       const at = this.world(x, 0.5, z);
       this.flags.push(ball(G.scene, big ? 0.2 : 0.12, red ? 0xef4444 : 0x22c55e, at.x, at.y, at.z));
     };
-    if (byRow) for (const side of [-1, 1]) flag(side * (s.hx + 0.75), s.rows[c], bad && side === (this.badCorner % 2 ? 1 : -1));
+    if (byRow) for (const side of [-1, 1]) flag(side * (s.hx + 0.75), s.rows[c], bad && side === (cell % 2 ? 1 : -1));
     else if (big) flag(s.hx + 0.75, -s.hz + (c + 0.5) * s.len, false);
     else flag((c % 2 ? 1 : -1) * (s.hx + 0.35), (c > 1 ? 1 : -1) * (s.hz + 0.2), bad);
     if (bad) {
@@ -1216,6 +1360,10 @@ export class Station {
       return Math.abs(l.x) > s.hx + m || Math.abs(l.z) > s.hz + m;
     };
     switch (this.step) {
+      case 'muck':
+      case 'wash':
+        if (!this.dirty) this.cleaned();
+        break;
       case 'lure':
         if (!this.cow.hay) {
           for (const it of G.items) {
